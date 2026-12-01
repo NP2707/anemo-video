@@ -103,3 +103,33 @@ video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #10232c; 
 #analysis-result p, #analysis-result a { display: block; margin-bottom: 8px; }
 #analysis-result table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
 #analysis-result th, #analysis-result td { text-align: left; padding: 8px; border-bottom: 1px solid #e6ecef; }
+
+.sampling-controls { display: flex; flex-wrap: wrap; gap: 16px; margin: 14px 0 8px; }
+.sampling-controls label { display: grid; gap: 5px; font-size: 0.9375rem; }
+select, input[type="number"] { font: inherit; border: 1px solid #b6cbd0; border-radius: 5px; background: white; color: #17333d; padding: 7px 10px; max-width: 100%; }
+#analysis-fps { width: 140px; }
+#analysis-estimate.error { color: #a32626; }
+.segmentation-review { margin: 20px 0; border-top: 1px solid #d5e0e4; padding-top: 18px; }
+.segmentation-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 14px 0; }
+.segmentation-toolbar label { display: grid; gap: 4px; }
+.segmentation-workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr); gap: 18px; align-items: start; }
+.segmentation-image { position: relative; background: #10232c; min-height: 120px; }
+.segmentation-frame { display: block; width: 100%; height: auto; }
+.segmentation-mask { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.6; filter: drop-shadow(0 0 1px white); pointer-events: none; }
+.mask-toggle { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.9375rem; }
+.proposal-list { display: grid; gap: 7px; max-height: 300px; overflow-y: auto; margin-bottom: 12px; }
+button.proposal { text-align: left; background: white; color: #17333d; border-color: #b6cbd0; font-size: 0.875rem; padding: 9px; }
+button.proposal[aria-pressed="true"] { border-color: #116775; background: #edf7f8; }
+button.proposal.accepted { border-left: 5px solid #287a54; }
+button.proposal.rejected { border-left: 5px solid #a93c3c; }
+.selected-proposal { font-weight: 600; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.review-actions button { padding: 7px 10px; font-size: 0.9375rem; }
+.review-actions button[aria-pressed="true"] { outline: 2px solid #17333d; outline-offset: 2px; }
+.legacy-notice { padding: 12px; background: #fff6dd; border: 1px solid #e8cf88; border-radius: 6px; }
+#analysis-result details { margin-top: 16px; }
+#analysis-result summary { cursor: pointer; color: #155d68; }
+@media (max-width: 760px) {
+  .segmentation-workspace { grid-template-columns: 1fr; }
+  .analysis-panel { padding: 17px; }
+}

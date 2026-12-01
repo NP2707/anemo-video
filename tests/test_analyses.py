@@ -21,7 +21,7 @@ from app.videos.models import Video
 
 def result():
     return {
-        "model": "facebook/sam3", "model_revision": "test-revision",
+        "model": "facebook/sam3", "model_revision": "test-revision", "artifacts_version": 0,
         "video": {"width": 32, "height": 32, "duration_seconds": 8.0},
         "samples": [
             {"timestamp_s": 0.0, "objects": [
@@ -42,9 +42,19 @@ class FakeWorker:
         self.release.set()
         self.failure = None
         self.payload = result()
+        self.jobs = []
 
     def run(self, job, progress, stopped):
         self.entered.set()
+        self.jobs.append(job)
+        if self.payload.get("artifacts_version") == 1:
+            from pathlib import Path
+            root = Path(job["artifact_dir"])
+            root.mkdir(parents=True)
+            for sample in self.payload["samples"]:
+                (root / sample["frame_image"]).write_bytes(b"saved exact frame")
+                for proposal in sample["objects"]:
+                    (root / proposal["mask_image"]).write_bytes(b"saved mask")
         progress({"completed": 1, "total": job["max_frames"], "phase": "Scanning video"})
         while not self.release.wait(0.01):
             if stopped.is_set():
@@ -68,6 +78,7 @@ def environment(tmp_path, monkeypatch):
     settings = Settings(
         _env_file=None, database_url=database_url.render_as_string(hide_password=False),
         upload_dir=tmp_path / "uploads", analysis_log_dir=tmp_path / "logs",
+        analysis_artifact_dir=tmp_path / "artifacts",
     )
     worker = FakeWorker()
     monkeypatch.setattr(functions, "Sam3Worker", lambda settings: worker)
@@ -246,11 +257,15 @@ def test_worker_exits_if_its_api_parent_is_killed():
         parent.wait(timeout=2)
         deadline = time.monotonic() + 2
         status_file = Path(f"/proc/{worker_pid}/stat")
-        while status_file.exists() and time.monotonic() < deadline:
-            if status_file.read_text().split()[2] == "Z":
-                break
+        def worker_exited():
+            try:
+                return status_file.read_text().split()[2] == "Z"
+            except (FileNotFoundError, ProcessLookupError):
+                return True
+
+        while not worker_exited() and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert not status_file.exists() or status_file.read_text().split()[2] == "Z"
+        assert worker_exited()
     finally:
         try:
             os.killpg(parent.pid, signal.SIGKILL)
@@ -258,3 +273,104 @@ def test_worker_exits_if_its_api_parent_is_killed():
             pass
         parent.wait(timeout=2)
         parent.stdout.close()
+
+
+def with_masks(worker):
+    worker.payload["artifacts_version"] = 1
+    for index, sample in enumerate(worker.payload["samples"]):
+        sample["frame_image"] = f"frame-{index:04d}.jpg"
+        for object_index, proposal in enumerate(sample["objects"]):
+            proposal["proposal_id"] = f"s{index:04d}-p{object_index:04d}"
+            proposal["mask_image"] = proposal["proposal_id"] + ".png"
+            proposal["mask_area_pixels"] = 40
+
+
+def test_masks_and_revised_decisions_survive_restart(running, environment):
+    client, video_id, worker = running
+    settings, _ = environment
+    with_masks(worker)
+    run_id = start(client, video_id).json()["id"]
+    assert finished(client, run_id)["status"] == "completed"
+    base = f"/api/analyses/{run_id}"
+    before = client.get(base + "/result").json()
+    assert client.get(base + "/samples/0/frame").content == b"saved exact frame"
+    assert client.get(base + "/proposals/s0000-p0000/mask").content == b"saved mask"
+    assert client.get(base + "/reviews").json() == []
+    endpoint = base + "/reviews/s0000-p0000"
+    assert client.put(endpoint, json={"decision": "accepted"}).json()["decision"] == "accepted"
+    assert client.put(endpoint, json={"decision": "rejected"}).json()["decision"] == "rejected"
+    with TestClient(create_app(settings)) as restarted:
+        reviews = restarted.get(base + "/reviews").json()
+        assert len(reviews) == 1 and reviews[0]["decision"] == "rejected"
+        assert restarted.get(base + "/result").json() == before
+        assert restarted.get(base + "/proposals/s0000-p0000/mask").content == b"saved mask"
+        assert restarted.put(endpoint, json={"decision": "unreviewed"}).json()["decision"] == "unreviewed"
+
+
+def test_invalid_proposal_and_review_state_are_rejected(running):
+    client, video_id, worker = running
+    with_masks(worker)
+    run_id = start(client, video_id).json()["id"]
+    assert finished(client, run_id)["status"] == "completed"
+    base = f"/api/analyses/{run_id}"
+    assert client.put(base + "/reviews/s9999-p9999", json={"decision": "accepted"}).status_code == 404
+    assert client.put(base + "/reviews/s0000-p0000", json={"decision": "maybe"}).status_code == 422
+    assert client.put(base + "/reviews/s0000-p0000", json={"decision": "accepted", "score": 1}).status_code == 422
+    assert client.get(base + "/samples/-1/frame").status_code == 404
+    assert client.get(base + "/proposals/not-a-file/mask").status_code == 404
+
+
+def test_legacy_run_requires_rerun_for_masks_and_review(running):
+    client, video_id, _ = running
+    run_id = start(client, video_id).json()["id"]
+    assert finished(client, run_id)["status"] == "completed"
+    base = f"/api/analyses/{run_id}"
+    assert client.get(base + "/result").status_code == 200
+    assert client.get(base + "/samples/0/frame").status_code == 409
+    assert client.put(base + "/reviews/s0000-p0000", json={"decision": "accepted"}).status_code == 409
+
+
+@pytest.mark.parametrize("fps", [0, -1, 10.1, "invalid"])
+def test_invalid_sampling_rates_are_rejected(running, fps):
+    client, video_id, _ = running
+    assert client.post(f"/api/videos/{video_id}/analyses", json={"sampling_fps": fps}).status_code == 422
+
+
+def test_sampling_rate_changes_worker_frame_count_and_estimate(running):
+    client, video_id, worker = running
+    response = client.post(f"/api/videos/{video_id}/analyses", json={"sampling_fps": 10})
+    assert response.status_code == 202
+    parameters = response.json()["parameters"]
+    assert parameters["sampling_fps"] == 10
+    assert parameters["max_frames"] == 80
+    assert parameters["estimated_inference_seconds"] == round(80 / 5.56, 1)
+    assert finished(client, response.json()["id"])["status"] == "completed"
+    assert worker.jobs[-1]["max_frames"] == 80
+    assert worker.jobs[-1]["sampling_fps"] == 10
+
+
+def test_sample_work_limit_is_enforced(running, environment):
+    client, video_id, _ = running
+    settings, _ = environment
+    settings.max_analysis_frames = 10
+    response = client.post(f"/api/videos/{video_id}/analyses", json={"sampling_fps": 10})
+    assert response.status_code == 422
+    assert "80 frames" in response.json()["detail"]
+
+
+def test_failed_mask_run_removes_partial_images(running, environment):
+    client, video_id, worker = running
+    settings, _ = environment
+    with_masks(worker)
+    worker.failure = WorkerError("Simulated mask export failure")
+    run_id = start(client, video_id).json()["id"]
+    assert finished(client, run_id)["status"] == "failed"
+    assert not (settings.analysis_artifact_dir / run_id).exists()
+
+
+def test_mask_storage_quota_rejects_before_inference(running, environment):
+    client, video_id, worker = running
+    settings, _ = environment
+    settings.max_analysis_artifact_storage_mb = 1
+    assert start(client, video_id).status_code == 507
+    assert not worker.jobs

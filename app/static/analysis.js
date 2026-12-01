@@ -15,6 +15,37 @@ let displayedResultId = null;
 let chosenResultId = null;
 let resultRequest = 0;
 let submissionError = null;
+let analysisConfig = null;
+const samplingMode = document.getElementById("analysis-sampling-mode");
+const samplingFps = document.getElementById("analysis-fps");
+const estimate = document.getElementById("analysis-estimate");
+
+function updateAnalysisEstimate() {
+  const custom = samplingMode.value === "fps";
+  samplingFps.disabled = !custom || analysisSubmitting;
+  let valid = Boolean(analysisVideo && analysisConfig?.available);
+  const fps = Number(samplingFps.value);
+  const duration = analysisVideo?.duration_seconds;
+  if (custom && (!Number.isFinite(fps) || fps < 0.1 || fps > 10 || !Number.isFinite(duration))) valid = false;
+  const count = custom ? Math.ceil(duration * fps - 1e-9) : (analysisConfig?.sample_frames || 8);
+  const maxFrames = analysisConfig?.max_frames || 1000;
+  if (valid && count > maxFrames) {
+    valid = false;
+    estimate.textContent = count + " samples exceeds the " + maxFrames + "-frame work limit. Lower the sampling rate.";
+  } else if (custom && !valid && analysisConfig?.available) {
+    estimate.textContent = "Enter a sampling rate between 0.1 and 10 frames per second.";
+  } else if (analysisVideo && analysisConfig) {
+    const rate = analysisConfig.measured_inference_fps || 5.56;
+    const seconds = count / rate;
+    estimate.textContent = "Up to " + count + " sampled frames · approximately " + Math.ceil(seconds) +
+      " s of model inference at the measured " + rate.toFixed(1) + " frames/s. Loading, decoding and saving masks add time. Maximum " + maxFrames + " frames per run.";
+  }
+  estimate.classList.toggle("error", Boolean(analysisVideo && analysisConfig?.available && !valid));
+  runAnalysis.disabled = !valid || analysisBusy || analysisSubmitting;
+  return valid;
+}
+samplingMode.addEventListener("change", updateAnalysisEstimate);
+samplingFps.addEventListener("input", updateAnalysisEstimate);
 
 async function analysisRequest(url, options = {}) {
   const response = await fetch(url, { cache: "no-store", ...options });
@@ -34,7 +65,8 @@ function analysisNode(tag, text, className = "") {
 }
 
 function analysisTime(seconds) {
-  return Math.floor(seconds / 60) + ":" + (seconds % 60).toFixed(1).padStart(4, "0");
+  const tenths = Math.round(seconds * 10);
+  return Math.floor(tenths / 600) + ":" + ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
 }
 
 async function showAnalysisResult(run, videoId) {
@@ -45,7 +77,7 @@ async function showAnalysisResult(run, videoId) {
   analysisResult.replaceChildren();
   const heading = analysisNode("p",
     result.samples.length + " sampled frames · " +
-    result.processing_seconds.toFixed(1) + " s decoding and inference (model loading excluded).");
+    result.processing_seconds.toFixed(1) + " s processing, including mask images (model loading excluded).");
   const note = analysisNode("p",
     "Unreviewed model predictions. Samples can miss animals; detections are not counts of distinct animals.", "muted");
   const link = analysisNode("a", "Download result JSON", "text-link");
@@ -67,7 +99,14 @@ async function showAnalysisResult(run, videoId) {
     body.append(row);
   }
   table.append(body);
-  analysisResult.append(heading, note, link, table);
+  const review = window.createSegmentationReview(run, result);
+  if (result.artifacts_version === 1) {
+    const counts = document.createElement("details");
+    counts.append(analysisNode("summary", "All sampled-frame proposal counts"), table);
+    analysisResult.append(heading, note, link, review, counts);
+  } else {
+    analysisResult.append(heading, note, link, review, table);
+  }
 }
 
 function renderAnalysisHistory(runs, videoId) {
@@ -104,7 +143,10 @@ async function refreshAnalysis() {
     ]);
     if (!analysisVideo || analysisVideo.id !== videoId) return;
     analysisBusy = Boolean(state.active);
-    runAnalysis.disabled = analysisBusy || analysisSubmitting || !state.available;
+    analysisConfig = state;
+    samplingMode.querySelector("option[value=fps]").disabled = !state.max_sampling_fps;
+    if (!state.max_sampling_fps) samplingMode.value = "check";
+    updateAnalysisEstimate();
     analysisStatus.classList.remove("error");
     if (!state.available) {
       analysisStatus.textContent = "SAM 3 is not configured on this server yet.";
@@ -151,7 +193,7 @@ window.addEventListener("anemo:video-selected", event => {
 });
 
 runAnalysis.addEventListener("click", async () => {
-  if (!analysisVideo || analysisBusy || analysisSubmitting) return;
+  if (!analysisVideo || analysisBusy || analysisSubmitting || !updateAnalysisEstimate()) return;
   const videoId = analysisVideo.id;
   analysisSubmitting = true;
   submissionError = null;
@@ -159,7 +201,10 @@ runAnalysis.addEventListener("click", async () => {
   runAnalysis.disabled = true;
   analysisStatus.textContent = "Starting SAM 3…";
   try {
-    await analysisRequest("/api/videos/" + videoId + "/analyses", { method: "POST" });
+    const sampling = samplingMode.value === "fps" ? { sampling_fps: Number(samplingFps.value) } : {};
+    await analysisRequest("/api/videos/" + videoId + "/analyses", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sampling),
+    });
     if (analysisVideo?.id === videoId) {
       displayedResultId = null;
       analysisResult.replaceChildren();
@@ -174,5 +219,8 @@ runAnalysis.addEventListener("click", async () => {
   }
 });
 
-document.getElementById("refresh-analysis").addEventListener("click", refreshAnalysis);
+document.getElementById("refresh-analysis").addEventListener("click", () => {
+  refreshAnalysis();
+  analysisResult.querySelector(".segmentation-review")?.refreshDecisions?.();
+});
 setInterval(() => { if (!document.hidden) refreshAnalysis(); }, 1500);

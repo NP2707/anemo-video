@@ -29,12 +29,18 @@ Finite = Annotated[float, Field(allow_inf_nan=False)]
 
 
 class Detection(BaseModel):
+    proposal_id: str | None = Field(default=None, pattern=r"^s[0-9]{4}-p[0-9]{4}$")
+    mask_image: str | None = Field(default=None, pattern=r"^s[0-9]{4}-p[0-9]{4}\.png$")
+
+    mask_area_pixels: int | None = Field(default=None, ge=0)
     prompt: str = Field(max_length=80)
     score: Finite = Field(ge=0, le=1)
     box_xyxy: list[Finite] = Field(min_length=4, max_length=4)
 
 
 class Sample(BaseModel):
+    frame_image: str | None = Field(default=None, pattern=r"^frame-[0-9]{4}\.jpg$")
+
     timestamp_s: Finite = Field(ge=0)
     objects: list[Detection] = Field(max_length=400)
 
@@ -49,6 +55,23 @@ class ScanResult(BaseModel):
     model: Literal["facebook/sam3"]
     model_revision: str = Field(max_length=100)
     video: VideoInfo
-    samples: list[Sample] = Field(min_length=1, max_length=300)
+    samples: list[Sample] = Field(min_length=1, max_length=1000)
+    artifacts_version: Literal[0, 1] = 0
     sampling_interval_seconds: Finite = Field(gt=0)
     processing_seconds: Finite = Field(ge=0)
+
+
+class AnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sampling_fps: Finite | None = Field(default=None, gt=0, le=10)
+
+
+class ReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["unreviewed", "accepted", "rejected"]
+
+
+class ReviewResponse(ReviewRequest):
+    model_config = ConfigDict(from_attributes=True)
+    proposal_id: str
+    updated_at: datetime

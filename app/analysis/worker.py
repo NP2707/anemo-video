@@ -4,7 +4,10 @@ Only JSON events go to stdout. GPU dependencies stay outside the web environment
 """
 
 import contextlib
+import io
 import json
+from pathlib import Path
+import shutil
 import math
 import sys
 import time
@@ -16,6 +19,26 @@ FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,ogg,flv,asf,h26
 
 def emit(event):
     print(json.dumps(event, allow_nan=False), flush=True)
+
+
+class ArtifactWriter:
+    def __init__(self, path, max_bytes):
+        self.path = Path(path)
+        self.path.mkdir(parents=True, exist_ok=False)
+        self.maximum = max_bytes
+        self.written = 0
+
+    def save(self, image, name, image_format):
+        buffer = io.BytesIO()
+        options = {"quality": 90} if image_format == "JPEG" else {}
+        image.save(buffer, format=image_format, **options)
+        data = buffer.getvalue()
+        if self.written + len(data) > self.maximum:
+            raise RuntimeError("The segmentation image limit was exceeded; use fewer sampled frames.")
+        if shutil.disk_usage(self.path).free < len(data) + 512 * 1024**2:
+            raise RuntimeError("Insufficient free disk space for segmentation images.")
+        (self.path / name).write_bytes(data)
+        self.written += len(data)
 
 
 class Scanner:
@@ -33,7 +56,8 @@ class Scanner:
         ).to("cuda").eval()
         self.prompt_features = {}
 
-    def detect(self, image, prompts):
+    def detect(self, image, prompts, writer, sample_index):
+        from PIL import Image
         from transformers.modeling_outputs import BaseModelOutputWithPooling
 
         torch = self.torch
@@ -58,13 +82,32 @@ class Scanner:
                 keep = scores[0] > 0.5
                 values = scores[0][keep].float().cpu().tolist()
                 boxes = output.pred_boxes[0][keep].float().cpu().tolist()
-                for score, box in zip(values, boxes):
+                indices = torch.where(keep)[0].tolist()
+                for query_index, score, box in zip(indices, values, boxes):
                     # SAM 3 image output uses normalized xyxy coordinates.
                     scaled = [box[0] * image.width, box[1] * image.height,
                               box[2] * image.width, box[3] * image.height]
                     if not all(math.isfinite(value) for value in [score, *scaled]):
                         raise RuntimeError("Non-finite model output.")
-                    objects.append({"prompt": prompt, "score": score, "box_xyxy": scaled})
+                    # Match the official SAM 3 postprocessor: sigmoid, resize
+                    # probabilities with bilinear interpolation, then threshold.
+                    # One mask at a time bounds memory on high-resolution footage.
+                    probability = output.pred_masks[0, query_index].sigmoid()[None, None]
+                    probability = torch.nn.functional.interpolate(
+                        probability, size=(image.height, image.width),
+                        mode="bilinear", align_corners=False,
+                    )[0, 0]
+                    binary = (probability > 0.5).to(torch.uint8).cpu().numpy()
+                    proposal_id = f"s{sample_index:04d}-p{len(objects):04d}"
+                    mask_name = proposal_id + ".png"
+                    overlay = Image.new("RGBA", image.size, (255, 35, 155, 0))
+                    overlay.putalpha(Image.fromarray(binary * 255))
+                    writer.save(overlay, mask_name, "PNG")
+                    objects.append({
+                        "proposal_id": proposal_id, "mask_image": mask_name,
+                        "mask_area_pixels": int(binary.sum()),
+                        "prompt": prompt, "score": score, "box_xyxy": scaled,
+                    })
             return objects
 
 
@@ -74,11 +117,13 @@ def scan(job, scanner):
     count = int(job["max_frames"])
     start, end = float(job["start_seconds"]), float(job["end_seconds"])
     prompts = job["prompts"]
-    if not 1 <= count <= 300 or not 0 <= start < end or not math.isfinite(end):
+    if not 1 <= count <= 1000 or not 0 <= start < end or not math.isfinite(end):
         raise ValueError("Invalid analysis bounds.")
     if prompts != ["fish", "octopus"]:
         raise ValueError("This foundation worker only supports the configured scan preset.")
-    interval = (end - start) / count
+    interval = 1 / job["sampling_fps"] if job.get("sampling_fps") else (end - start) / count
+    next_target = start
+    writer = ArtifactWriter(job["artifact_dir"], job["max_artifact_bytes"])
     samples = []
     started = time.monotonic()
     with av.open(job["video_path"], options={
@@ -98,14 +143,18 @@ def scan(job, scanner):
             timestamp = float(frame.time) - origin
             if timestamp >= end:
                 break
-            if timestamp + 1e-6 < start + len(samples) * interval:
+            if timestamp + 1e-6 < next_target:
                 continue
             if frame.width != width or frame.height != height:
                 raise ValueError("Videos that change resolution are not supported.")
             image = frame.to_image()
+            sample_index = len(samples)
+            frame_name = f"frame-{sample_index:04d}.jpg"
+            writer.save(image, frame_name, "JPEG")
             with contextlib.redirect_stdout(sys.stderr):
-                objects = scanner.detect(image, prompts)
-            samples.append({"timestamp_s": max(0.0, timestamp), "objects": objects})
+                objects = scanner.detect(image, prompts, writer, sample_index)
+            samples.append({"timestamp_s": max(0.0, timestamp), "objects": objects, "frame_image": frame_name})
+            next_target = start + (math.floor((timestamp - start + 1e-6) / interval) + 1) * interval
             emit({
                 "type": "progress", "id": job["id"], "phase": "Scanning video",
                 "completed": len(samples), "total": count,
@@ -115,7 +164,7 @@ def scan(job, scanner):
     if not samples:
         raise ValueError("No readable frames in the analysis interval.")
     return {
-        "model": MODEL, "model_revision": REVISION,
+        "model": MODEL, "model_revision": REVISION, "artifacts_version": 1,
         "video": {"width": width, "height": height, "duration_seconds": end},
         "samples": samples, "sampling_interval_seconds": interval,
         "processing_seconds": time.monotonic() - started,
