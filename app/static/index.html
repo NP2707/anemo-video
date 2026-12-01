@@ -7,6 +7,7 @@
   <title>Anemo Video</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/analysis.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -66,6 +67,18 @@
         </div>
       </section>
     </div>
+    <section id="analysis-panel" class="analysis-panel" hidden aria-labelledby="analysis-heading">
+      <div class="section-toolbar">
+        <h2 id="analysis-heading">SAM 3</h2>
+        <button id="refresh-analysis" class="quiet" type="button">Refresh</button>
+      </div>
+      <p class="muted">Wiring check: 8 frames spread across the selected video, looking for fish and octopus.</p>
+      <button id="run-analysis" type="button" disabled>Run SAM 3</button>
+      <p id="analysis-status" class="status" role="status"></p>
+      <progress id="analysis-progress" aria-label="Analysis progress" hidden></progress>
+      <ul id="analysis-history" aria-label="Saved analyses"></ul>
+      <div id="analysis-result" aria-live="polite"></div>
+    </section>
     <noscript><p>This page needs JavaScript to upload and play videos.</p></noscript>
   </main>
 </body>

@@ -256,6 +256,7 @@ async function loadLibrary(reset = false) {
 function selectVideo(video) {
   if (selected && selected.id === video.id && player.getAttribute("src")) return;
   selected = video;
+  window.dispatchEvent(new CustomEvent("anemo:video-selected", { detail: video }));
   try { localStorage.setItem("anemo.selected-video", video.id); } catch {}
   byId("player-empty").hidden = true;
   byId("video-details").hidden = false;

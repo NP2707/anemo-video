@@ -3,7 +3,7 @@
 A FastAPI app for the Anemo Robotics underwater video analysis challenge.
 The current milestone supports multi-video browser uploads, saved metadata, and
 compatible video playback and a password-protected home review server.
-The ML workflow is next.
+SAM 3 can run from the browser, one analysis at a time, with saved progress and results.
 
 ## Run locally
 
@@ -102,6 +102,23 @@ See [home-server setup](docs/home-server.md) for reviewer passwords, HTTPS tunne
 commands, service lifecycle, and deployment limits. The review profile uses a
 90 MiB upload cap; it retains the existing database and videos. Code changes
 should be tested, committed, and pushed before restarting the review service.
+
+## SAM 3 foundation
+
+Select a saved video and click **Run SAM 3**. The agreed wiring-check preset
+looks for fish and octopus on eight frames spread across the video. Progress
+and results survive page reloads, and completed results survive server restarts.
+A second analysis is rejected while one is running; uploads and playback remain
+responsive. This is the execution foundation; richer model interactions are
+still to be designed together. See [inference setup](inference/README.md).
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/videos/{id}/analyses` | Start the preset; return 202 immediately. |
+| `GET /api/analyses/status` | Runtime availability and the active job. |
+| `GET /api/videos/{id}/analyses` | Saved run history (latest 20 by default). |
+| `GET /api/analyses/{id}` | Saved status and progress. |
+| `GET /api/analyses/{id}/result` | Timestamped detections and model provenance. |
 
 ## Upload API
 

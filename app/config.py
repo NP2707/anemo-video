@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     max_video_pixels: int = Field(default=16777216, gt=0)
     preview_timeout_seconds: int = Field(default=180, gt=0)
 
+    analysis_python: Path = PROJECT_DIR / "inference" / ".venv" / "bin" / "python"
+    analysis_model_cache: Path = PROJECT_DIR / "data" / "model-cache"
+    analysis_log_dir: Path = PROJECT_DIR / "data" / "analysis-logs"
+    analysis_sample_frames: int = Field(default=8, ge=1, le=300)
+    analysis_timeout_seconds: float = Field(default=180, gt=0)
+    max_analysis_runs: int = Field(default=100, gt=0)
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024

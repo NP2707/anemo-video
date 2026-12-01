@@ -93,3 +93,13 @@ video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #10232c; 
   .video-list { max-height: 270px; }
   .player-empty { min-height: 180px; }
 }
+
+.analysis-panel { margin-top: 22px; background: white; border: 1px solid #d5e0e4; border-radius: 9px; padding: 22px; }
+.analysis-panel > .muted { margin-top: 8px; }
+#run-analysis { margin-top: 14px; }
+#analysis-history { margin-top: 12px; font-size: 0.9375rem; }
+#analysis-history li { padding: 4px 0; }
+#analysis-result { margin-top: 14px; }
+#analysis-result p, #analysis-result a { display: block; margin-bottom: 8px; }
+#analysis-result table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+#analysis-result th, #analysis-result td { text-align: left; padding: 8px; border-bottom: 1px solid #e6ecef; }

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -6,6 +7,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 
+from app.analysis.functions import AnalysisManager
+from app.analysis.routes import router as analyses_router
 from app.auth import ReviewerAccessMiddleware
 from app.config import Settings
 from app.database import Base
@@ -29,7 +32,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             # Initial prototype schema; use migrations when the schema evolves.
             Base.metadata.create_all(engine)
-            yield
+            app.state.analyses = AnalysisManager(engine, settings)
+            app.state.analyses.recover()
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(app.state.analyses.close)
         finally:
             engine.dispose()
 
@@ -52,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(videos_router)
+    app.include_router(analyses_router)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
