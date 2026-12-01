@@ -66,7 +66,8 @@ window.createSegmentationReview = function (run, result) {
   }
   const message = analysisNode("p", "", "status");
   message.setAttribute("role", "status");
-  sidebar.append(proposals, selectedLabel, stateLabel, actions, message);
+  const speciesArea = document.createElement("div");
+  sidebar.append(proposals, selectedLabel, stateLabel, actions, message, speciesArea);
   workspace.append(viewer, sidebar);
   panel.append(workspace);
   const totals = analysisNode("p", "", "muted");
@@ -103,6 +104,9 @@ window.createSegmentationReview = function (run, result) {
   }
 
   function showMask() {
+    speciesArea.replaceChildren();
+    const selected = selection();
+    if (selected?.prompt === "fish" && window.createSpeciesPanel) speciesArea.append(window.createSpeciesPanel(run, selected));
     maskReady = false;
     message.textContent = "";
     message.classList.remove("error");

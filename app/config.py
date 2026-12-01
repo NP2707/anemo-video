@@ -30,14 +30,17 @@ class Settings(BaseSettings):
     analysis_python: Path = PROJECT_DIR / "inference" / ".venv" / "bin" / "python"
     analysis_model_cache: Path = PROJECT_DIR / "data" / "model-cache"
     analysis_log_dir: Path = PROJECT_DIR / "data" / "analysis-logs"
-    analysis_sample_frames: int = Field(default=8, ge=1, le=300)
+    analysis_sample_frames: int = Field(default=8, ge=1, le=250)
     analysis_timeout_seconds: float = Field(default=300, gt=0)
-    max_analysis_frames: int = Field(default=1000, ge=1, le=1000)
+    max_analysis_frames: int = Field(default=250, ge=1, le=250)
     analysis_measured_fps: float = Field(default=5.56, gt=0)
     analysis_artifact_dir: Path = PROJECT_DIR / "data" / "analysis-artifacts"
     max_analysis_artifact_mb: int = Field(default=256, gt=0)
     max_analysis_artifact_storage_mb: int = Field(default=2048, gt=0)
     max_analysis_runs: int = Field(default=100, gt=0)
+    species_timeout_seconds: float = Field(default=90, gt=0)
+    species_corpus_dir: Path = PROJECT_DIR / "data/species"
+    max_species_estimates: int = Field(default=1000, gt=0)
 
     @property
     def max_upload_bytes(self) -> int:

@@ -24,16 +24,24 @@ function updateAnalysisEstimate() {
   const custom = samplingMode.value === "fps";
   samplingFps.disabled = !custom || analysisSubmitting;
   let valid = Boolean(analysisVideo && analysisConfig?.available);
-  const fps = Number(samplingFps.value);
+  let fps = Number(samplingFps.value);
   const duration = analysisVideo?.duration_seconds;
-  if (custom && (!Number.isFinite(fps) || fps < 0.1 || fps > 10 || !Number.isFinite(duration))) valid = false;
+  const maxFrames = analysisConfig?.max_frames || 250;
+  const maxFps = Number.isFinite(duration) && duration > 0
+    ? Math.min(10, Math.floor(maxFrames / duration * 10 + 1e-8) / 10) : 10;
+  samplingFps.max = maxFps;
+  document.getElementById("analysis-fps-limit").textContent = maxFps.toFixed(1);
+  if (Number.isFinite(fps) && fps > maxFps) {
+    fps = maxFps;
+    samplingFps.value = maxFps;
+  }
+  if (custom && (!Number.isFinite(fps) || fps < 0.1 || fps > maxFps || !Number.isFinite(duration))) valid = false;
   const count = custom ? Math.ceil(duration * fps - 1e-9) : (analysisConfig?.sample_frames || 8);
-  const maxFrames = analysisConfig?.max_frames || 1000;
   if (valid && count > maxFrames) {
     valid = false;
     estimate.textContent = count + " samples exceeds the " + maxFrames + "-frame work limit. Lower the sampling rate.";
   } else if (custom && !valid && analysisConfig?.available) {
-    estimate.textContent = "Enter a sampling rate between 0.1 and 10 frames per second.";
+    estimate.textContent = "Enter a sampling rate between 0.1 and " + maxFps.toFixed(1) + " frames per second.";
   } else if (analysisVideo && analysisConfig) {
     const rate = analysisConfig.measured_inference_fps || 5.56;
     const seconds = count / rate;
@@ -142,7 +150,7 @@ async function refreshAnalysis() {
       analysisRequest("/api/videos/" + videoId + "/analyses"),
     ]);
     if (!analysisVideo || analysisVideo.id !== videoId) return;
-    analysisBusy = Boolean(state.active);
+    analysisBusy = Boolean(state.active || state.active_species);
     analysisConfig = state;
     samplingMode.querySelector("option[value=fps]").disabled = !state.max_sampling_fps;
     if (!state.max_sampling_fps) samplingMode.value = "check";
@@ -150,6 +158,8 @@ async function refreshAnalysis() {
     analysisStatus.classList.remove("error");
     if (!state.available) {
       analysisStatus.textContent = "SAM 3 is not configured on this server yet.";
+    } else if (state.active_species) {
+      analysisStatus.textContent = "Estimating a fish species. One model job can run at a time.";
     } else if (state.active) {
       const own = state.active.video_id === videoId;
       analysisStatus.textContent = (own ? "" : "Another video is being analysed. ") +

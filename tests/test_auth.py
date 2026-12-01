@@ -30,6 +30,7 @@ def client(protected_app):
 @pytest.mark.parametrize("path", [
     "/", "/api/videos", "/api/videos/limits", "/docs", "/openapi.json",
     "/api/analyses/status",
+    "/api/analyses/00000000-0000-0000-0000-000000000001/proposals/s0000-p0000/species",
     "/api/analyses/00000000-0000-0000-0000-000000000001/samples/0/frame",
     "/api/analyses/00000000-0000-0000-0000-000000000001/proposals/s0000-p0000/mask",
     "/api/analyses/00000000-0000-0000-0000-000000000001/result",

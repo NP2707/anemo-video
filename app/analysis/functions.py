@@ -36,6 +36,7 @@ class AnalysisManager:
         self.worker = Sam3Worker(settings)
         self.stopped = threading.Event()
         self.thread = None
+        self.species = None
 
     def _claim(self):
         connection = self.engine.connect()
@@ -86,6 +87,8 @@ class AnalysisManager:
             return {
                 "available": self.worker.available,
                 "active": AnalysisResponse.model_validate(active) if active else None,
+                "active_species": self.species.active() if self.species else None,
+                "species_available": self.species.available if self.species else False,
                 "sample_frames": self.settings.analysis_sample_frames,
                 "max_sampling_fps": 10,
                 "max_frames": self.settings.max_analysis_frames,
@@ -112,6 +115,8 @@ class AnalysisManager:
         analysis_id = uuid4()
         try:
             check_asset_capacity(self.settings)
+            if self.species:
+                self.species.worker.stop()
             with Session(self.engine, expire_on_commit=False) as session:
                 if session.scalar(select(func.count()).select_from(Analysis)) >= self.settings.max_analysis_runs:
                     raise HTTPException(507, "The saved analysis limit has been reached. Contact the app owner.")

@@ -133,3 +133,8 @@ button.proposal.rejected { border-left: 5px solid #a93c3c; }
   .segmentation-workspace { grid-template-columns: 1fr; }
   .analysis-panel { padding: 17px; }
 }
+
+.species-panel { border-top: 1px solid #d5e0e4; padding-top: 12px; font-size: 0.875rem; }
+.species-panel ul { padding-left: 20px; margin: 8px 0 12px; }
+.species-label { font-weight: 600; }
+.species-candidate { border-bottom: 1px solid #d5e0e4; padding: 8px 0; }

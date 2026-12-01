@@ -1,52 +1,87 @@
-# SAM 3 inference environment
+# Local inference environment
 
-This is the production worker environment. The web server keeps its lightweight
-FastAPI environment; it starts `app/analysis/worker.py` with this Python interpreter.
+The web server keeps its lightweight FastAPI environment. It launches separate
+SAM 3 and Qwen workers with this production interpreter:
 
 ```bash
 uv sync --project inference --locked
 ```
 
 This manifest targets the current Linux NVIDIA machine (CUDA 12.8 wheels).
-Model weights must be available locally before starting analysis. The server
-owner needs approval for the [SAM 3 checkpoint](https://huggingface.co/facebook/sam3)
-and accepts its license. Reviewers need no account, token, or API key.
+Model weights must be available locally. The owner needs approval for the
+[SAM 3 checkpoint](https://huggingface.co/facebook/sam3) and accepts its license.
+Reviewers need no account, token or API key.
 
-After signing into Hugging Face locally, cache the pinned checkpoint:
+After signing into Hugging Face locally, cache the pinned checkpoints:
 
 ```bash
 inference/.venv/bin/hf download facebook/sam3 \
   --revision 3c879f39826c281e95690f02c7821c4de09afae7 \
   --cache-dir data/model-cache
+inference/.venv/bin/hf download Qwen/Qwen3-VL-4B-Instruct \
+  --revision ebb281ec70b05090aa6165b016eac8ec08e71b17 \
+  --cache-dir data/model-cache
 ```
 
-The worker uses only the local cache, runs with Hub networking disabled, and
-records the checkpoint revision in every result. Configuration in `.env.review`
-can point `ANALYSIS_PYTHON` and `ANALYSIS_MODEL_CACHE` at an already prepared local
-environment/cache. Experimental code is not imported by the production adapter.
+Both workers use only local files, with Hub networking disabled. Set
+`ANALYSIS_PYTHON` and `ANALYSIS_MODEL_CACHE` in the local environment when needed.
+The deployed runtime and cache are independent of experimental directories.
 
-The initial approved preset examines eight frames spread across the video,
-using `fish` and `octopus`. This is a wiring check, not a complete scan or an
-animal-counting workflow. Independent image detections have no track identities.
-Prompts, interval selection, mask refinement, and review interactions remain
-future design work.
+## SAM 3
 
-One persistent subprocess keeps SAM 3 loaded between jobs. A PostgreSQL advisory
-lock admits only one job at a time across app processes; a second request returns
-409. Status, frame progress, parameters and validated results are saved in the
-`analyses` table. The API returns 202 immediately and the browser polls status.
+Use the eight-frame check or select 0.1–10 frames per video second. A scan is
+limited to **250 frames**; the browser reduces the FPS maximum for longer videos
+and the API rejects requests exceeding the limit. The `fish` and `octopus`
+prompts produce independent detections, without track identities.
 
-A job has a 180-second wall-clock deadline, including model loading and decoding.
-Its result is bounded to 300 frames / 8 MiB. The server stores up to 100 analysis
-runs by default; this is separate from the video-storage quota. Model cache size
-is also separate. Failed jobs remain visible with a retryable error. A restart
-marks an interrupted job failed rather than silently rerunning it.
+Each run saves exact sampled frame images and original-resolution segmentation
+overlays. Accept/reject/unreviewed decisions are stored separately from model
+predictions. Older results without masks require a rerun.
 
-The JSONL worker protocol uses one request per line with server-owned file paths
-and limits; stdout contains `ready`, `progress`, `result`, or `error` events.
-Diagnostics go to `data/analysis-logs/worker.log`, not browser responses.
+The runtime deadline is 300 seconds, including loading and decoding. Results
+have an 8 MiB JSON limit. Saved images have a 256 MiB per-run limit and a separate
+2 GiB total budget. There are at most 100 saved SAM runs by default. These limits
+are separate from original-video storage and model-cache size.
 
-`processing_seconds` includes sequential video decoding, image preprocessing,
-inference, and copying boxes/scores to CPU. It excludes model startup. Sparse
-sampling still has a decoding cost, so long videos can hit the runtime cap.
-Scores are model confidence values, not calibrated underwater probabilities.
+The time estimate uses measured fish-plus-octopus inference throughput of
+5.56 sampled frames/s. Loading, decoding and saving masks add time.
+`processing_seconds` includes decoding, preprocessing, inference and image
+export, but excludes model loading. Model scores are not calibrated underwater
+probabilities.
+
+## Experimental species estimates
+
+For a selected fish proposal, open the collapsed section and click **Estimate
+species**. A fixed Qwen3-VL-4B image-to-JSON call uses the saved frame cropped to
+the proposal box with 8% padding. It has a 448×448 pixel budget, greedy generation
+and a 384-token output cap. There is no agent or tool loop.
+
+The local corpus directory (`SPECIES_CORPUS_DIR`, default `data/species`) needs
+`species_name_index.json` (canonical scientific/common names and FishBase IDs)
+and `denmark_candidates.json` (metadata and Denmark presence records). The
+review installation uses the FishBase 26.06 snapshot prepared during the
+feasibility work. These data files stay outside Git; a fresh checkout requires
+separate corpus provisioning. The app marks this optional feature unavailable
+when its corpus or model directory is missing.
+
+The API validates bounded output, resolves scientific names exactly against the
+corpus, and uses canonical common names and source links. Unresolved names have
+no fabricated record link. Denmark is an assumption and depth is unknown.
+Outside-shortlist suggestions are retained with a notice. A name match does not
+validate the identification. The model can abstain, misdescribe traits, or
+suggest incorrect species; no probabilities or species confirmations are saved.
+
+Results are cached per proposal and survive reload/restart independently of
+mask decisions. Failed or malformed estimates can be retried. The default
+deadline is 90 seconds; up to 1,000 estimates are retained.
+
+## Job lifecycle
+
+SAM and species estimates share one PostgreSQL advisory lock. A competing job
+returns 409. Switching models stops the idle worker before loading the next
+model; the active model can stay warm between jobs. A restart marks interrupted
+jobs failed rather than silently rerunning them.
+
+The JSONL protocol uses server-owned paths and bounded requests. Stdout carries
+`ready`, `progress`, `result`, or `error` events. Diagnostics stay in
+`data/analysis-logs`, with separate bounded log files for each worker.

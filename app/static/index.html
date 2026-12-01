@@ -7,6 +7,7 @@
   <title>Anemo Video</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/species.js" defer></script>
   <script src="/static/segmentation.js" defer></script>
   <script src="/static/analysis.js" defer></script>
   <script src="/static/app.js" defer></script>
@@ -81,7 +82,7 @@
             <option value="fps">Frames per second</option>
           </select>
         </label>
-        <label>Frames per second (max 10)
+        <label><span>Frames per second (max <span id="analysis-fps-limit">10</span>)</span>
           <input id="analysis-fps" type="number" min="0.1" max="10" step="0.1" value="1" disabled>
         </label>
       </div>

@@ -117,7 +117,7 @@ def scan(job, scanner):
     count = int(job["max_frames"])
     start, end = float(job["start_seconds"]), float(job["end_seconds"])
     prompts = job["prompts"]
-    if not 1 <= count <= 1000 or not 0 <= start < end or not math.isfinite(end):
+    if not 1 <= count <= 250 or not 0 <= start < end or not math.isfinite(end):
         raise ValueError("Invalid analysis bounds.")
     if prompts != ["fish", "octopus"]:
         raise ValueError("This foundation worker only supports the configured scan preset.")

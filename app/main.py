@@ -10,6 +10,8 @@ from sqlalchemy import create_engine
 from app.analysis.functions import AnalysisManager
 from app.analysis.routes import router as analyses_router
 from app.auth import ReviewerAccessMiddleware
+from app.species.functions import SpeciesManager
+from app.species.routes import router as species_router
 from app.config import Settings
 from app.database import Base
 from app.videos.limits import UploadAdmissionMiddleware, UploadLimits
@@ -34,9 +36,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             Base.metadata.create_all(engine)
             app.state.analyses = AnalysisManager(engine, settings)
             app.state.analyses.recover()
+            app.state.species = SpeciesManager(engine, settings, app.state.analyses)
+            app.state.analyses.species = app.state.species
+            app.state.species.recover()
             try:
                 yield
             finally:
+                await asyncio.to_thread(app.state.species.close)
                 await asyncio.to_thread(app.state.analyses.close)
         finally:
             engine.dispose()
@@ -61,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(videos_router)
     app.include_router(analyses_router)
+    app.include_router(species_router)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:

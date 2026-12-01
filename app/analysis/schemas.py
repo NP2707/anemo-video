@@ -55,6 +55,7 @@ class ScanResult(BaseModel):
     model: Literal["facebook/sam3"]
     model_revision: str = Field(max_length=100)
     video: VideoInfo
+    # Preserve readability of runs saved before the 250-frame admission cap.
     samples: list[Sample] = Field(min_length=1, max_length=1000)
     artifacts_version: Literal[0, 1] = 0
     sampling_interval_seconds: Finite = Field(gt=0)

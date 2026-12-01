@@ -17,6 +17,14 @@ class WorkerError(Exception):
 
 
 class Sam3Worker:
+    worker_script = PROJECT_DIR / "app/analysis/worker.py"
+    model_label = "SAM 3"
+    log_name = "worker.log"
+
+    @property
+    def timeout_seconds(self):
+        return self.settings.analysis_timeout_seconds
+
     def __init__(self, settings: Settings):
         self.settings = settings
         self.process = None
@@ -33,7 +41,7 @@ class Sam3Worker:
             if self.process is not None and self.process.poll() is None:
                 return self.process
             self.settings.analysis_log_dir.mkdir(parents=True, exist_ok=True)
-            log_path = self.settings.analysis_log_dir / "worker.log"
+            log_path = self.settings.analysis_log_dir / self.log_name
             if log_path.exists() and log_path.stat().st_size > 2 * 1024**2:
                 log_path.replace(log_path.with_suffix(".previous.log"))
             if self.log:
@@ -47,7 +55,7 @@ class Sam3Worker:
             env["TOKENIZERS_PARALLELISM"] = "false"
             env["OMP_NUM_THREADS"] = "2"
             self.process = subprocess.Popen(
-                [str(self.settings.analysis_python), "-u", str(PROJECT_DIR / "app/analysis/worker.py")],
+                [str(self.settings.analysis_python), "-u", str(self.worker_script)],
                 cwd=PROJECT_DIR, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=self.log, start_new_session=True,
             )
@@ -74,7 +82,7 @@ class Sam3Worker:
         if stopped.is_set():
             raise WorkerError("Analysis was interrupted by a server restart. Please retry.")
         process = self._start()
-        deadline = time.monotonic() + self.settings.analysis_timeout_seconds
+        deadline = time.monotonic() + self.timeout_seconds
         try:
             process.stdin.write((json.dumps(job) + "\n").encode())
             process.stdin.flush()
@@ -84,23 +92,23 @@ class Sam3Worker:
                     if stopped.is_set():
                         raise WorkerError("Analysis was interrupted by a server restart. Please retry.")
                     if time.monotonic() >= deadline:
-                        raise WorkerError("SAM 3 reached the analysis time limit. Please retry.")
+                        raise WorkerError(f"{self.model_label} reached the analysis time limit. Please retry.")
                     if b"\n" not in self.buffer:
                         if not selector.select(timeout=0.25):
                             continue
                         chunk = os.read(process.stdout.fileno(), 65536)
                         if not chunk:
-                            raise WorkerError("SAM 3 stopped unexpectedly. Please retry.")
+                            raise WorkerError(f"{self.model_label} stopped unexpectedly. Please retry.")
                         self.buffer += chunk
                         if len(self.buffer) > 8 * 1024**2:
-                            raise WorkerError("SAM 3 returned too much result data.")
+                            raise WorkerError(f"{self.model_label} returned too much result data.")
                         continue
                     line, self.buffer = self.buffer.split(b"\n", 1)
                     event = json.loads(line)
                     if event.get("type") == "ready":
                         continue
                     if event.get("id") != job["id"]:
-                        raise WorkerError("SAM 3 returned an unexpected job response.")
+                        raise WorkerError(f"{self.model_label} returned an unexpected job response.")
                     kind = event.get("type")
                     if kind == "progress":
                         progress(event)
@@ -109,9 +117,9 @@ class Sam3Worker:
                     elif kind == "error":
                         self.log.write(line + b"\n")
                         self.log.flush()
-                        raise WorkerError("SAM 3 could not finish this analysis. Please retry; the server log has details.")
+                        raise WorkerError(f"{self.model_label} could not finish this analysis. Please retry; the server log has details.")
                     else:
-                        raise WorkerError("SAM 3 returned an invalid response.")
+                        raise WorkerError(f"{self.model_label} returned an invalid response.")
         except Exception:
             self.stop()
             raise
