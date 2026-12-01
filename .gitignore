@@ -1,0 +1,15 @@
+.venv/
+.tools/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/
+uploads/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
