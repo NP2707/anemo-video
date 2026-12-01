@@ -1,18 +1,54 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from sqlalchemy import create_engine
+
+from app.config import Settings
+from app.database import Base
+from app.videos import router as videos_router
 
 
-app = FastAPI(title="Anemo Video", version="0.1.0")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        settings.upload_dir.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(
+            settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+        )
+        app.state.engine = engine
+        try:
+            # Initial prototype schema; use migrations when the schema evolves.
+            Base.metadata.create_all(engine)
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(
+        title="Anemo Video",
+        version="0.2.0",
+        lifespan=lifespan,
+        max_body_size=settings.max_upload_bytes + 64 * 1024,
+        form_limits={"max_files": 1, "max_fields": 0},
+    )
+    app.state.settings = settings
+    app.include_router(videos_router)
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+app = create_app()
