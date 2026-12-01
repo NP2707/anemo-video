@@ -56,13 +56,13 @@ def client(app_factory):
         yield client
 
 
-def make_video(container_format="mp4"):
+def make_video(container_format="mp4", frames=3):
     output = io.BytesIO()
     with av.open(output, mode="w", format=container_format) as container:
         stream = container.add_stream("mpeg4", rate=24)
         stream.width = stream.height = 32
         stream.pix_fmt = "yuv420p"
-        for _ in range(3):
+        for _ in range(frames):
             frame = av.VideoFrame(32, 32, "yuv420p")
             for index, plane in enumerate(frame.planes):
                 plane.update(bytes([16 if index == 0 else 128]) * plane.buffer_size)
@@ -128,7 +128,7 @@ def test_duplicate_and_path_filenames_are_isolated(client, settings, video_bytes
     assert first["filename"] == second["filename"] == "fish.mp4"
     assert first["id"] != second["id"]
     assert {path.name for path in settings.upload_dir.iterdir()} == {
-        first["id"], second["id"]
+        first["id"], second["id"], first["id"] + ".mp4", second["id"] + ".mp4"
     }
     assert client.get(first["file_url"]).content == video_bytes
 
@@ -205,3 +205,139 @@ def test_playlist_is_rejected(client, settings):
     response = upload(client, payload, "camera.m3u8")
     assert response.status_code == 415
     assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_playback_is_h264_and_supports_seeking(client, video_bytes):
+    video = upload(client, video_bytes).json()
+    response = client.get(video["playback_url"])
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("video/mp4")
+    with av.open(io.BytesIO(response.content)) as container:
+        assert container.streams.video[0].codec_context.name == "h264"
+        assert next(container.decode(video=0)).width == 32
+    partial = client.get(video["playback_url"], headers={"Range": "bytes=0-31"})
+    assert partial.status_code == 206
+    assert partial.content == response.content[:32]
+    original = client.get(video["file_url"])
+    assert original.content == video_bytes
+    assert original.headers["content-disposition"].startswith("attachment")
+
+
+def test_legacy_video_gets_playback_copy(client, settings, video_bytes):
+    video = upload(client, video_bytes).json()
+    preview = settings.upload_dir / (video["id"] + ".mp4")
+    preview.unlink()
+    assert client.get(video["playback_url"]).status_code == 200
+    assert preview.is_file()
+
+
+def test_server_reports_upload_limits(client, settings):
+    result = client.get("/api/videos/limits")
+    assert result.status_code == 200
+    assert result.json()["max_file_bytes"] == settings.max_upload_bytes
+    assert result.json()["parallel_uploads"] == settings.max_concurrent_uploads
+
+
+def test_wrong_request_type_and_multiple_files_are_rejected(client, settings, video_bytes):
+    assert client.post("/api/videos", content=video_bytes, headers={"Content-Type": "video/mp4"}).status_code == 415
+    response = client.post("/api/videos", files=[
+        ("file", ("one.mp4", video_bytes, "video/mp4")),
+        ("file", ("two.mp4", video_bytes, "video/mp4")),
+    ])
+    assert response.status_code == 400
+    assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_spoofed_video_mime_is_rejected(client, settings):
+    response = client.post("/api/videos", files={
+        "file": ("film.mp4", b"<html><script>alert(1)</script></html>", "video/mp4")
+    })
+    assert response.status_code == 415
+    assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_concurrency_limit_releases_capacity(client, settings, video_bytes):
+    settings.max_concurrent_uploads = 1
+    with client.app.state.upload_limits.reserve():
+        response = upload(client, video_bytes)
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "5"
+        assert list(settings.upload_dir.iterdir()) == []
+    assert upload(client, video_bytes).status_code == 201
+    assert client.app.state.upload_limits.active == 0
+
+
+def test_storage_quota_rejects_upload(client, settings, video_bytes):
+    settings.max_storage_mb = 1
+    response = upload(client, video_bytes)
+    assert response.status_code == 507
+    assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_rate_limit(client, settings, video_bytes):
+    settings.max_uploads_per_minute = 1
+    assert upload(client, video_bytes).status_code == 201
+    assert upload(client, video_bytes).status_code == 429
+
+
+def test_resolution_limit_rejects_video(client, settings, video_bytes):
+    settings.max_video_pixels = 100
+    assert upload(client, video_bytes).status_code == 415
+    assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_duration_limit_rejects_video(client, settings):
+    settings.max_video_duration_seconds = 1
+    assert upload(client, make_video(frames=48)).status_code == 415
+    assert list(settings.upload_dir.iterdir()) == []
+
+
+def test_processing_timeout_cleans_up(client, settings, video_bytes, monkeypatch):
+    from app.videos import media
+    import subprocess
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("media inspection", 15)
+
+    monkeypatch.setattr(media.subprocess, "run", timeout)
+    assert upload(client, video_bytes).status_code == 422
+    assert list(settings.upload_dir.iterdir()) == []
+    assert client.app.state.upload_limits.active == 0
+
+
+def test_audio_survives_preview_conversion(client, tmp_path):
+    import imageio_ffmpeg
+    import subprocess
+
+    path = tmp_path / "with-audio.mp4"
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=24",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+        "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        str(path),
+    ], check=True, timeout=15)
+    response = upload(client, path.read_bytes())
+    assert response.status_code == 201, response.text
+    preview = client.get(response.json()["playback_url"]).content
+    with av.open(io.BytesIO(preview)) as container:
+        assert len(container.streams.audio) == 1
+        assert next(container.decode(audio=0)).samples > 0
+
+
+def test_disk_reservations_include_other_incoming_uploads(client, settings, monkeypatch):
+    from app.videos import limits
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    settings.max_preview_mb = 1
+    settings.max_storage_mb = 10
+    monkeypatch.setattr(limits.shutil, "disk_usage", lambda _: SimpleNamespace(free=517 * 1024**2))
+    guard = client.app.state.upload_limits
+    with guard.reserve(1024**2):
+        with pytest.raises(HTTPException) as error:
+            with guard.reserve(1024**2):
+                pass
+        assert error.value.status_code == 507
+        assert "free disk space" in error.value.detail
+    assert guard.reserved == guard.reserved_temp == guard.active == 0

@@ -2,79 +2,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import av
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.videos.limits import UploadLimits
+from app.videos.media import create_preview, inspect_video
 from app.videos.models import Video
 from app.videos.schemas import VideoResponse
 
 
 CHUNK_SIZE = 1024 * 1024
-
-
-def inspect_video(path: Path) -> dict:
-    """Check that the content has a decodable video frame, independent of its name."""
-    try:
-        # Only accept standalone media containers, not playlists or URL references.
-        with av.open(
-            str(path),
-            options={
-                "protocol_whitelist": "file",
-                "format_whitelist": (
-                    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,"
-                    "ogg,flv,asf,h264,hevc,m4v,mjpeg"
-                ),
-                "enable_drefs": "0",
-            },
-        ) as container:
-            if not container.streams.video:
-                raise HTTPException(415, "The file does not contain a video stream.")
-            stream = container.streams.video[0]
-            frame = next(container.decode(stream), None)
-            if frame is None:
-                raise HTTPException(415, "The video does not contain a readable frame.")
-            duration = None
-            if stream.duration is not None and stream.time_base is not None:
-                duration = float(stream.duration * stream.time_base)
-            elif container.duration is not None:
-                duration = container.duration / av.time_base
-
-            formats = set(container.format.name.split(","))
-            with path.open("rb") as source:
-                header = source.read(4096)
-            if "webm" in formats and b"\x42\x82\x84webm" in header:
-                content_type = "video/webm"
-            elif "matroska" in formats:
-                # FFmpeg uses the same demuxer name for WebM and Matroska.
-                content_type = "video/x-matroska"
-            elif "mp4" in formats or "mov" in formats:
-                content_type = (
-                    "video/quicktime"
-                    if container.metadata.get("major_brand", "").strip() == "qt"
-                    else "video/mp4"
-                )
-            elif "avi" in formats:
-                content_type = "video/x-msvideo"
-            elif "mpegts" in formats:
-                content_type = "video/mp2t"
-            elif "mpeg" in formats:
-                content_type = "video/mpeg"
-            elif "ogg" in formats:
-                content_type = "video/ogg"
-            else:
-                content_type = "application/octet-stream"
-            return {
-                "width": frame.width,
-                "height": frame.height,
-                "duration_seconds": duration,
-                "content_type": content_type,
-            }
-    except (av.error.FFmpegError, OSError, ValueError) as exc:
-        raise HTTPException(415, "The file is not a readable video.") from exc
 
 
 def save_video(file: UploadFile, session: Session, settings: Settings) -> VideoResponse:
@@ -87,6 +27,7 @@ def save_video(file: UploadFile, session: Session, settings: Settings) -> VideoR
     video_id = uuid4()
     destination = settings.upload_dir / str(video_id)
     temporary = settings.upload_dir / f"{video_id}.part"
+    preview = settings.upload_dir / f"{video_id}.mp4"
     try:
         size = 0
         with temporary.open("xb") as output:
@@ -98,7 +39,8 @@ def save_video(file: UploadFile, session: Session, settings: Settings) -> VideoR
         if size == 0:
             raise HTTPException(400, "The uploaded file is empty.")
 
-        metadata = inspect_video(temporary)
+        metadata = inspect_video(temporary, settings)
+        create_preview(temporary, preview, settings)
         video = Video(
             id=video_id,
             filename=filename,
@@ -115,6 +57,7 @@ def save_video(file: UploadFile, session: Session, settings: Settings) -> VideoR
         session.rollback()
         temporary.unlink(missing_ok=True)
         destination.unlink(missing_ok=True)
+        preview.unlink(missing_ok=True)
         if isinstance(exc, SQLAlchemyError):
             raise HTTPException(503, "Unable to save video metadata. Please retry.") from exc
         if isinstance(exc, OSError):
@@ -147,3 +90,13 @@ def get_video_path(video: Video, settings: Settings) -> Path:
     if not path.is_file():
         raise HTTPException(404, "The stored video file is missing.")
     return path
+
+
+def get_playback_path(video: Video, settings: Settings, limits: UploadLimits) -> Path:
+    original = get_video_path(video, settings)
+    preview = settings.upload_dir / f"{video.id}.mp4"
+    if not preview.is_file():
+        with limits.reserve(key=str(video.id)):
+            if not preview.is_file():
+                create_preview(original, preview, settings)
+    return preview

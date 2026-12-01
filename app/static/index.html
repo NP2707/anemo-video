@@ -1,22 +1,72 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Anemo Video</title>
-    <style>
-      :root { color-scheme: light; font-family: system-ui, sans-serif; color: #123647; background: #eef6fa; }
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
-      main { box-sizing: border-box; width: min(42rem, calc(100% - 2rem)); padding: clamp(1.5rem, 5vw, 3rem); background: white; border: 1px solid #c7dce5; border-radius: 1rem; }
-      h1 { margin-top: 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -0.04em; }
-      p { font-size: 1rem; line-height: 1.65; }
-    </style>
-  </head>
-  <body>
-    <main>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Anemo Video</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
       <h1>Anemo Video</h1>
-      <p>A workspace for analysing underwater footage.</p>
-      <p>Video analysis tools are coming soon.</p>
-    </main>
-  </body>
+      <p>Upload and review underwater footage.</p>
+    </header>
+
+    <section class="upload-panel" aria-labelledby="upload-heading">
+      <h2 id="upload-heading">Upload videos</h2>
+      <div id="drop-area" class="drop-area">
+        <label for="video-files">Choose videos or drop them here</label>
+        <p id="upload-limits" class="muted">Loading upload limits…</p>
+        <div class="upload-actions">
+          <input id="video-files" type="file" multiple
+            accept="video/*,.mp4,.mov,.mkv,.avi,.webm,.m4v,.mpeg,.mpg,.mts,.m2ts,.ogv,.flv,.wmv"
+            aria-describedby="upload-limits">
+          <button id="upload-button" type="button" disabled>Upload videos</button>
+        </div>
+      </div>
+      <div id="queue-header" class="section-toolbar" hidden>
+        <h3>Upload queue</h3>
+        <button id="clear-queue" class="quiet" type="button">Clear list</button>
+      </div>
+      <ul id="upload-queue" class="upload-queue" aria-label="Upload queue"></ul>
+      <p id="upload-summary" class="status" role="status"></p>
+    </section>
+
+    <div class="workspace">
+      <section class="library-panel" aria-labelledby="library-heading">
+        <div class="section-toolbar">
+          <h2 id="library-heading">Saved videos</h2>
+          <button id="refresh-library" class="quiet" type="button">Refresh</button>
+        </div>
+        <p id="library-status" class="muted" role="status">Loading videos…</p>
+        <ul id="video-list" class="video-list" aria-label="Saved videos"></ul>
+        <button id="load-more" class="secondary" type="button" hidden>Load more</button>
+      </section>
+
+      <section id="player-panel" class="player-panel" aria-labelledby="player-heading">
+        <h2 id="player-heading">Preview</h2>
+        <div id="player-empty" class="player-empty">
+          <p>Select a saved video to start reviewing.</p>
+        </div>
+        <video id="video-player" controls playsinline preload="metadata" hidden
+          aria-label="Video preview"></video>
+        <div id="video-details" hidden>
+          <h3 id="video-name"></h3>
+          <p id="video-metadata" class="muted"></p>
+          <p id="playback-status" class="status" role="status"></p>
+          <div class="player-actions">
+            <a id="download-original" class="text-link">Download original</a>
+            <button id="retry-playback" class="quiet" type="button" hidden>Retry playback</button>
+          </div>
+          <p class="preview-note">The preview is optimised for playback. Your original stays unchanged.</p>
+        </div>
+      </section>
+    </div>
+    <noscript><p>This page needs JavaScript to upload and play videos.</p></noscript>
+  </main>
+</body>
 </html>

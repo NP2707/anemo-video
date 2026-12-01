@@ -20,3 +20,8 @@ class VideoResponse(BaseModel):
     @property
     def file_url(self) -> str:
         return f"/api/videos/{self.id}/file"
+
+    @computed_field
+    @property
+    def playback_url(self) -> str:
+        return f"/api/videos/{self.id}/playback"

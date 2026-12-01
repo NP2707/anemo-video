@@ -33,6 +33,18 @@ def list_videos(
     return functions.list_videos(session, limit, offset)
 
 
+@router.get("/limits")
+def upload_limits(request: Request) -> dict[str, int]:
+    settings = request.app.state.settings
+    return {
+        "max_file_bytes": settings.max_upload_bytes,
+        "max_batch_files": 20,
+        "max_batch_bytes": 1024**3,
+        "parallel_uploads": settings.max_concurrent_uploads,
+        "max_duration_seconds": settings.max_video_duration_seconds,
+    }
+
+
 @router.get("/{video_id}", response_model=VideoResponse)
 def get_video(video_id: UUID, session: DatabaseSession) -> Video:
     return functions.get_video(video_id, session)
@@ -48,6 +60,13 @@ def get_video_file(
         path,
         media_type=video.content_type,
         filename=video.filename,
-        content_disposition_type="inline",
+        content_disposition_type="attachment",
         headers={"X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/{video_id}/playback", response_class=FileResponse)
+def get_playback(video_id: UUID, request: Request, session: DatabaseSession) -> FileResponse:
+    video = functions.get_video(video_id, session)
+    path = functions.get_playback_path(video, request.app.state.settings, request.app.state.upload_limits)
+    return FileResponse(path, media_type="video/mp4", headers={"X-Content-Type-Options": "nosniff"})

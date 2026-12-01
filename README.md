@@ -1,8 +1,8 @@
 # Anemo Video
 
 A FastAPI app for the Anemo Robotics underwater video analysis challenge.
-The current milestone supports video upload, saved metadata, and file retrieval.
-The browser upload interface, ML workflow, and public deployment are next.
+The current milestone supports multi-video browser uploads, saved metadata, and
+compatible video playback. The ML workflow and public deployment are next.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ This checkout also has a project-local copy of uv: use `.tools/bin/uv` in place
 of `uv` if it is not installed globally.
 
 - App: http://127.0.0.1:8000
-- Upload/API interface: http://127.0.0.1:8000/docs
+- API documentation: http://127.0.0.1:8000/docs
 - pgAdmin: http://127.0.0.1:5050
 
 Defaults work without an environment file. Copy `.env.example` to `.env` to
@@ -57,7 +57,43 @@ app/
     schemas.py        # API response schemas
     functions.py      # Validation, storage, and database operations
     models.py         # Video table definition
+    media.py          # Bounded video inspection and preview conversion
+    limits.py         # Upload admission, disk quota, and rate limits
 ```
+
+## Browser workflow and limits
+
+The homepage accepts a multi-file selection or drag and drop. It queues up to
+20 videos / 1 GiB per selection, uploads two at a time, shows individual progress
+and failures, and allows retries for temporary errors. Saved videos and the
+selected preview are restored after a page reload.
+
+Every upload keeps the original and produces an MP4 browser preview (H.264,
+up to 720p / 30 fps, with AAC audio when present). Older uploads receive a cached
+preview the first time they are played. The original remains downloadable.
+
+Server-side safeguards are independent of the browser selection limits:
+
+- 250 MiB maximum per original, including a bounded multipart request body.
+- Actual container and frame validation; MIME headers and extensions are not trusted.
+- Up to 30 minutes, 16,777,216 pixels per frame, and 120 input frames per second.
+- Two concurrent uploads/conversions and 20 admitted uploads/conversions per minute.
+- 10 GiB of stored originals/previews, with reservations for concurrent writes
+  and parser temporary files, plus a 512 MiB free-space buffer.
+- Media inspection has a 15-second deadline. Preview conversion has a 180-second
+  deadline, a 500 MiB output cap, and limited memory/CPU in a child process.
+- Filename-safe storage keys, escaped filenames in the page, and downloaded
+  originals served as attachments. Playlists and external media URLs are rejected.
+
+The Linux media workers are resource limited, not a full security sandbox.
+The admission counters belong to one application process: run one Uvicorn worker
+for this home deployment. Reviewer authentication is still required before
+public sharing. These controls do not replace that access gate.
+
+Settings are listed in `.env.example`. The selection limits are browser
+conveniences; requests sent outside the UI still face the server limits above.
+Uploads are saved after validation and preview creation finish. A disconnected
+client can miss a successful response, so check the saved list before retrying.
 
 ## Upload API
 
@@ -73,22 +109,14 @@ curl -F "file=@/path/to/video.mp4" http://127.0.0.1:8000/api/videos
 | `POST /api/videos` | Upload one multipart file named `file`; returns 201. |
 | `GET /api/videos?limit=50&offset=0` | List saved videos, newest first. |
 | `GET /api/videos/{id}` | Retrieve video metadata. |
-| `GET /api/videos/{id}/file` | Retrieve video bytes, including HTTP range requests for seeking. |
+| `GET /api/videos/{id}/file` | Download the unchanged original video. |
+| `GET /api/videos/{id}/playback` | Stream the compatible MP4 preview, with HTTP range support. |
+| `GET /api/videos/limits` | Retrieve limits used by the browser upload form. |
 
-The default limit is **250 MiB per video**, configurable with `MAX_UPLOAD_MB`.
-Request bodies are also bounded, including uploads without a Content-Length
-header. PyAV checks for a decodable video frame and reads dimensions/duration.
-Common standalone containers are accepted, including MP4, MOV, WebM, MKV and
-AVI; filenames and browser-supplied MIME types do not determine acceptance.
-Empty files return 400, invalid videos 415, and oversized uploads 413.
-Failed uploads clean up partial files.
-
-Validation checks the first frame, so it cannot guarantee the entire file is
-uncorrupted. No transcoding happens yet: accepted video codecs may not play in
-every browser. Local persistence requires retaining both the database volume
-and upload directory. Public hosting will need a persistent disk or object
-storage for video files, plus appropriate access control for private footage.
-The initial table is created on startup; schema evolution will need migrations.
+Local persistence requires retaining both the database volume and upload
+directory. The initial table is created on startup; schema evolution will need
+migrations. Preview generation re-encodes the video but does not modify the
+original. Corrupt or unsupported videos may be rejected during conversion.
 
 ## Checks and development
 
@@ -106,6 +134,8 @@ temporary directories. Run these checks against the local development database.
 Commit `pyproject.toml` and `uv.lock`; keep `.venv/`, `.env`, and footage out
 of Git. The supplied challenge videos must remain private.
 
-Codex generated the foundation and upload/database implementation and ran the
-automated checks. The final submission README still needs the chosen ML workflow,
-its limitations, the developer review, and priorities for another week.
+Codex generated the foundation, upload/database implementation, and browser UI.
+Automated PostgreSQL checks and Chromium checks cover batch uploads, mixed
+success/failure, playback, seeking, reload, retries, and filename escaping.
+The final submission README still needs the chosen ML workflow, its limitations,
+the developer review, and priorities for another week.

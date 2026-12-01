@@ -16,6 +16,14 @@ class Settings(BaseSettings):
     upload_dir: Path = PROJECT_DIR / "data" / "uploads"
     max_upload_mb: int = Field(default=250, gt=0)
 
+    max_storage_mb: int = Field(default=10240, gt=0)
+    max_preview_mb: int = Field(default=500, gt=0)
+    max_concurrent_uploads: int = Field(default=2, ge=1, le=4)
+    max_uploads_per_minute: int = Field(default=20, gt=0)
+    max_video_duration_seconds: int = Field(default=1800, gt=0)
+    max_video_pixels: int = Field(default=16777216, gt=0)
+    preview_timeout_seconds: int = Field(default=180, gt=0)
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024

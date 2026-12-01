@@ -3,10 +3,12 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 
 from app.config import Settings
 from app.database import Base
+from app.videos.limits import UploadAdmissionMiddleware, UploadLimits
 from app.videos.routes import router as videos_router
 
 
@@ -38,6 +40,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form_limits={"max_files": 1, "max_fields": 0},
     )
     app.state.settings = settings
+    app.state.upload_limits = UploadLimits(settings)
+    app.add_middleware(UploadAdmissionMiddleware, limits=app.state.upload_limits)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(videos_router)
 
     @app.get("/", include_in_schema=False)
