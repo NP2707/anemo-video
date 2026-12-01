@@ -7,6 +7,7 @@ window.createSpeciesPanel = function (run, proposal) {
   panel.append(analysisNode("p", "Tentative suggestions from a visual model. Names and visible traits can be wrong; this is not a confirmed identification.", "muted"));
   const button = analysisNode("button", "Estimate species", "secondary");
   button.type = "button";
+  button.disabled = true;
   const status = analysisNode("p", "Runs only on click; about 5–6 seconds per crop in our small test, plus model loading.", "status");
   status.setAttribute("role", "status");
   const content = document.createElement("div");
@@ -83,6 +84,7 @@ window.createSpeciesPanel = function (run, proposal) {
   async function load() {
     if (loading || !panel.isConnected || !panel.open) return;
     loading = true;
+    button.disabled = true;
     try {
       const row = await analysisRequest(endpoint);
       if (!panel.isConnected) return;
@@ -90,7 +92,11 @@ window.createSpeciesPanel = function (run, proposal) {
       render(row);
     } catch (error) {
       if (panel.isConnected) status.textContent = error.message;
-    } finally { loading = false; poll(); }
+    } finally {
+      loading = false;
+      button.disabled = saved?.status === "running" || analysisBusy || !analysisConfig?.species_available;
+      poll();
+    }
   }
 
   button.addEventListener("click", async () => {
