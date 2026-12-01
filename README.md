@@ -2,7 +2,8 @@
 
 A FastAPI app for the Anemo Robotics underwater video analysis challenge.
 The current milestone supports multi-video browser uploads, saved metadata, and
-compatible video playback. The ML workflow and public deployment are next.
+compatible video playback and a password-protected home review server.
+The ML workflow is next.
 
 ## Run locally
 
@@ -87,13 +88,20 @@ Server-side safeguards are independent of the browser selection limits:
 
 The Linux media workers are resource limited, not a full security sandbox.
 The admission counters belong to one application process: run one Uvicorn worker
-for this home deployment. Reviewer authentication is still required before
-public sharing. These controls do not replace that access gate.
+for this home deployment. Use the protected review entry point for public
+sharing; the ordinary development server has no authentication by default.
 
 Settings are listed in `.env.example`. The selection limits are browser
 conveniences; requests sent outside the UI still face the server limits above.
 Uploads are saved after validation and preview creation finish. A disconnected
 client can miss a successful response, so check the saved list before retrying.
+
+## Home review server
+
+See [home-server setup](docs/home-server.md) for reviewer passwords, HTTPS tunnel
+commands, service lifecycle, and deployment limits. The review profile uses a
+90 MiB upload cap; it retains the existing database and videos. Code changes
+should be tested, committed, and pushed before restarting the review service.
 
 ## Upload API
 

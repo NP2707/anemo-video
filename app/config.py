@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +9,9 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=PROJECT_DIR / ".env", extra="ignore")
+
+    reviewer_username: str = Field(default="reviewer", min_length=1, max_length=100)
+    reviewer_password: SecretStr | None = None
 
     database_url: str = (
         "postgresql+psycopg://anemo:anemo-local@127.0.0.1:5432/anemo"

@@ -341,3 +341,21 @@ def test_disk_reservations_include_other_incoming_uploads(client, settings, monk
         assert error.value.status_code == 507
         assert "free disk space" in error.value.detail
     assert guard.reserved == guard.reserved_temp == guard.active == 0
+
+
+def test_authenticated_upload_and_playback(app_factory, settings, video_bytes):
+    from pydantic import SecretStr
+
+    settings.reviewer_password = SecretStr("a-long-synthetic-test-password")
+    with TestClient(app_factory(), base_url="http://127.0.0.1") as protected:
+        protected.auth = ("reviewer", "a-long-synthetic-test-password")
+        response = upload(protected, video_bytes)
+        assert response.status_code == 201
+        video = response.json()
+        assert protected.get(video["file_url"]).content == video_bytes
+        playback = protected.get(video["playback_url"], headers={"Range": "bytes=0-31"})
+        assert playback.status_code == 206
+        assert playback.headers["cache-control"] == "private, no-store"
+        protected.auth = None
+        assert protected.get(video["file_url"]).status_code == 401
+        assert protected.get(video["playback_url"]).status_code == 401

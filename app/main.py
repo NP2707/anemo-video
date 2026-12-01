@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 
+from app.auth import ReviewerAccessMiddleware
 from app.config import Settings
 from app.database import Base
 from app.videos.limits import UploadAdmissionMiddleware, UploadLimits
@@ -42,6 +43,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.upload_limits = UploadLimits(settings)
     app.add_middleware(UploadAdmissionMiddleware, limits=app.state.upload_limits)
+    if settings.reviewer_password:
+        # Last-added middleware runs first, before upload admission/body parsing.
+        app.add_middleware(
+            ReviewerAccessMiddleware,
+            username=settings.reviewer_username,
+            password=settings.reviewer_password.get_secret_value(),
+        )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(videos_router)
 
