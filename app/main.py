@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 
 from app.config import Settings
 from app.database import Base
-from app.videos import router as videos_router
+from app.videos.routes import router as videos_router
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

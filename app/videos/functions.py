@@ -1,40 +1,19 @@
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
 from uuid import UUID, uuid4
 
 import av
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, computed_field
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.database import Video, get_session
+from app.config import Settings
+from app.videos.models import Video
+from app.videos.schemas import VideoResponse
 
 
-router = APIRouter(prefix="/api/videos", tags=["videos"])
-DatabaseSession = Annotated[Session, Depends(get_session)]
 CHUNK_SIZE = 1024 * 1024
-
-
-class VideoResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    filename: str
-    size_bytes: int
-    content_type: str
-    width: int
-    height: int
-    duration_seconds: float | None
-    created_at: datetime
-
-    @computed_field
-    @property
-    def file_url(self) -> str:
-        return f"/api/videos/{self.id}/file"
 
 
 def inspect_video(path: Path) -> dict:
@@ -98,13 +77,7 @@ def inspect_video(path: Path) -> dict:
         raise HTTPException(415, "The file is not a readable video.") from exc
 
 
-@router.post("", response_model=VideoResponse, status_code=201)
-def upload_video(
-    request: Request,
-    session: DatabaseSession,
-    file: Annotated[UploadFile, File(description="A video file, up to MAX_UPLOAD_MB.")],
-) -> VideoResponse:
-    settings = request.app.state.settings
+def save_video(file: UploadFile, session: Session, settings: Settings) -> VideoResponse:
     filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
     if not filename or len(filename) > 255 or any(ord(char) < 32 for char in filename):
         raise HTTPException(400, "Provide a filename of at most 255 characters.")
@@ -151,12 +124,7 @@ def upload_video(
         file.file.close()
 
 
-@router.get("", response_model=list[VideoResponse])
-def list_videos(
-    session: DatabaseSession,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> list[Video]:
+def list_videos(session: Session, limit: int, offset: int) -> list[Video]:
     return list(
         session.scalars(
             select(Video)
@@ -167,26 +135,15 @@ def list_videos(
     )
 
 
-@router.get("/{video_id}", response_model=VideoResponse)
-def get_video(video_id: UUID, session: DatabaseSession) -> Video:
+def get_video(video_id: UUID, session: Session) -> Video:
     video = session.get(Video, video_id)
     if video is None:
         raise HTTPException(404, "Video not found.")
     return video
 
 
-@router.get("/{video_id}/file", response_class=FileResponse)
-def get_video_file(
-    video_id: UUID, request: Request, session: DatabaseSession
-) -> FileResponse:
-    video = get_video(video_id, session)
-    path = request.app.state.settings.upload_dir / str(video.id)
+def get_video_path(video: Video, settings: Settings) -> Path:
+    path = settings.upload_dir / str(video.id)
     if not path.is_file():
         raise HTTPException(404, "The stored video file is missing.")
-    return FileResponse(
-        path,
-        media_type=video.content_type,
-        filename=video.filename,
-        content_disposition_type="inline",
-        headers={"X-Content-Type-Options": "nosniff"},
-    )
+    return path

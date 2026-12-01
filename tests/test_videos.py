@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.main import create_app
-from app.database import Base, Video, get_session
+from app.database import Base, get_session
+from app.videos.models import Video
 
 
 @pytest.fixture

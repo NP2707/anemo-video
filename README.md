@@ -44,6 +44,21 @@ localhost. PostgreSQL and pgAdmin use named Docker volumes, so
 `docker compose down` preserves their data; `docker compose down -v` deletes
 those volumes. Uploaded files remain in `data/uploads/`.
 
+## Project layout
+
+```text
+app/
+  main.py             # App setup and router registration
+  config.py           # Environment settings
+  database.py         # Database base class and session dependency
+  videos/
+    __init__.py
+    routes.py         # HTTP endpoints and response handling
+    schemas.py        # API response schemas
+    functions.py      # Validation, storage, and database operations
+    models.py         # Video table definition
+```
+
 ## Upload API
 
 In `/docs`, expand **POST /api/videos**, choose **Try it out**, select a video,
